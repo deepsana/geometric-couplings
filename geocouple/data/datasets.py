@@ -37,6 +37,29 @@ DATASETS = {
     },
 }
 
+#The synthetic versions: class 0 is the "background" only so that the shared
+# metrics code (which reports a rejection per signal class) has one
+SYNTHETIC_CLASSES = {"synth_curvature": ["blob", "chain"],
+                     "synth_beyond_clustering": ["blob", "chain"],
+                     "synth_degree": ["low_degree", "high_degree"],
+                     "synth_null": ["negative_noise", "positive_noise"],
+                     "synth_shapes": ["disk", "ring", "line"]}  # 3 classes
+for synthetic_name in SYNTHETIC_CLASSES:
+    class_pair = SYNTHETIC_CLASSES[synthetic_name]
+    synthetic_targets = {}
+    for signal_name in class_pair[1:]:
+        synthetic_targets[signal_name] = 0.5
+    DATASETS[synthetic_name] = {
+        "task": "classification",
+        "class_names": class_pair,
+        "background": class_pair[0],
+        "rejection_targets": synthetic_targets,
+        "num_features": 4,            # x, y, is_marked, noise (synth_shapes: x, y zero unless synthetic.SHAPES_GIVE_COORDINATES)
+        "max_particles": 60,
+        "coordinates": "xyz",         # (x, y, 0): Euclidean distance, no phi wrap
+    }
+
+
 
 #Background rejection is reported against ``background`` at the working points
 # in ``rejection_targets`` (ParT's Table 3 for JetClass). JetNet uses 50% signal

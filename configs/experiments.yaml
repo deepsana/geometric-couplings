@@ -1,0 +1,414 @@
+# Experiments, as overrides on top of configs/base.yaml
+#   python scripts/train.py <name>
+#   python scripts/zero_ablation.py <name>
+# `inherit: <name>` starts from another experiment and changes it
+#
+# encoding numbers: E1 inject, E2 edge_bias, E3 value, E4 heat_bias, E5 heat_reg
+
+
+##################################################
+# JetClass
+##################################################
+
+# seeds for baseline and full
+#   step 1: seeds [0, 1, 2], then run train.py
+#   step 2: set both to [3, 4] and run train.py again (seeds 0-2 are not retrained)
+#   step 3: set [0, 1, 2, 3, 4] and run zero_ablation.py so it reads all five
+#   do not run train.py with all five listed, or the finished seeds are trained again
+
+# plain ParT with no encodings
+baseline:
+  model: {encodings: []}
+  run: {seeds: [0, 1, 2]}
+
+# all five encodings with ORC and FRC
+full:
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+  run: {seeds: [0, 1, 2]}
+
+# control: node degree and "is there an edge", through E1 and E2 only
+degree_only:
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+
+# control: the same encodings as degree_only, but with curvature
+curv_12:
+  model: {encodings: [inject, edge_bias], node_source: curvature, edge_source: curvature}
+
+# control: only "is there an edge", through E2, with no curvature and no degree
+# compare with degree_only and curv_12 to separate knowing the neighbors from knowing the curvature
+# node_source is not used because no node encoding is on
+adjacency_only:
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+  run: {seeds: [0, 1, 2]}
+
+# control: all five encodings with one curvature type only
+frc_only:
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: frc, edge_source: frc}
+
+orc_only:
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: orc, edge_source: orc}
+  run: {seeds: [0, 1, 2]}
+
+clustering_only:
+  model: {encodings: [inject, edge_bias], node_source: clustering, edge_source: clustering}
+
+# add-one ablations: baseline plus one encoding
+add_inject:    {model: {encodings: [inject]},    run: {seeds: [0, 1, 2]}}
+add_edge_bias: {model: {encodings: [edge_bias]}, run: {seeds: [0, 1, 2]}}
+add_value:     {model: {encodings: [value]},     run: {seeds: [0, 1, 2]}}
+add_heat_bias: {model: {encodings: [heat_bias]}, run: {seeds: [0, 1, 2]}}
+add_heat_reg:  {model: {encodings: [heat_reg]},  run: {seeds: [0, 1, 2]}}
+
+# drop-one ablations: full minus one encoding
+drop_inject:    {inherit: full, model: {encodings: [edge_bias, value, heat_bias, heat_reg]}, run: {seeds: [0, 1, 2]}}
+drop_edge_bias: {inherit: full, model: {encodings: [inject, value, heat_bias, heat_reg]},    run: {seeds: [0, 1, 2]}}
+drop_value:     {inherit: full, model: {encodings: [inject, edge_bias, heat_bias, heat_reg]}, run: {seeds: [0, 1, 2]}}
+drop_heat_bias: {inherit: full, model: {encodings: [inject, edge_bias, value, heat_reg]},    run: {seeds: [0, 1, 2]}}
+drop_heat_reg:  {inherit: full, model: {encodings: [inject, edge_bias, value, heat_bias]},   run: {seeds: [0, 1, 2]}}
+
+# like full, but E2 uses a small network (mlp) instead of one coupling per edge feature (linear)
+full_edge_mlp: {inherit: full, model: {edge_bias_form: mlp}, run: {seeds: [0, 1, 2]}}
+
+# less training data. physics-based models are said to help most when data is small
+# train_fraction keeps this share of every training file
+baseline_10pct:    {inherit: baseline,    data: {train_fraction: 0.1},  run: {seeds: [0, 1, 2]}}
+full_10pct:        {inherit: full,        data: {train_fraction: 0.1},  run: {seeds: [0, 1, 2]}}
+degree_only_10pct: {inherit: degree_only, data: {train_fraction: 0.1},  run: {seeds: [0, 1, 2]}}
+baseline_1pct:     {inherit: baseline,    data: {train_fraction: 0.01}, run: {seeds: [0, 1, 2]}}
+full_1pct:         {inherit: full,        data: {train_fraction: 0.01}, run: {seeds: [0, 1, 2]}}
+degree_only_1pct:  {inherit: degree_only, data: {train_fraction: 0.01}, run: {seeds: [0, 1, 2]}}
+
+# kNN graph with k = 8, the graph the diagnostic scored lowest
+# tests whether the diagnostic's ranking of graphs predicts how much the model uses the couplings
+# needs curvature files built on the kNN graph (build_cache job in pipeline.yaml with graph: knn)
+full_knn8:        {inherit: full,        model: {graph_type: knn, knn_k: 8}, run: {seeds: [0, 1, 2]}}
+degree_only_knn8: {inherit: degree_only, model: {graph_type: knn, knn_k: 8}, run: {seeds: [0, 1, 2]}}
+
+# a second kNN graph with k = 7 (knn7 in base.yaml), chosen before any result was seen
+full_knn7:        {inherit: full,        model: {graph_type: knn, knn_k: 7}, run: {seeds: [0, 1, 2]}}
+degree_only_knn7: {inherit: degree_only, model: {graph_type: knn, knn_k: 7}, run: {seeds: [0, 1, 2]}}
+
+
+# quick test of the pipeline on the small example files, not a result
+example:
+  inherit: full
+  data: {train: example_train, val: example_val, test: example_test}
+  training: {epochs: 3}
+  run: {seeds: [0]}
+
+example_baseline: {inherit: example, model: {encodings: []}}
+
+example_degree_only:
+  inherit: example
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+
+example_clustering:
+  inherit: example
+  model: {encodings: [inject, edge_bias], node_source: clustering, edge_source: clustering}
+
+##################################################
+# JetNet
+##################################################
+
+jetnet_baseline:
+  data: {dataset: jetnet, train: jetnet_train, val: jetnet_val, test: jetnet_test, block_size: 5000}
+  model: {num_features: 7, num_classes: 5, radius: 0.15, encodings: []}
+  training: {epochs: 30}
+  run: {seeds: [0, 1, 2, 3, 4]}
+
+# all five encodings with ORC and FRC
+jetnet:
+  inherit: jetnet_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+
+jetnet_degree_only:
+  inherit: jetnet_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+
+jetnet_adjacency_only:
+  inherit: jetnet_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+jetnet_frc_only:
+  inherit: jetnet_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: frc, edge_source: frc}
+
+jetnet_orc_only:
+  inherit: jetnet_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: orc, edge_source: orc}
+
+jetnet_curv_12:
+  inherit: jetnet_baseline
+  model: {encodings: [inject, edge_bias], node_source: curvature, edge_source: curvature}
+
+jetnet_clustering_only:
+  inherit: jetnet_baseline
+  model: {encodings: [inject, edge_bias], node_source: clustering, edge_source: clustering}
+
+# add-one ablations: baseline plus one encoding, five seeds
+# heat_bias and heat_reg only see the graph, not the curvature values
+jetnet_add_inject:    {inherit: jetnet_baseline, model: {encodings: [inject],    node_source: curvature, edge_source: curvature}}
+jetnet_add_edge_bias: {inherit: jetnet_baseline, model: {encodings: [edge_bias], node_source: curvature, edge_source: curvature}}
+jetnet_add_value:     {inherit: jetnet_baseline, model: {encodings: [value],     node_source: curvature, edge_source: curvature}}
+jetnet_add_heat_bias: {inherit: jetnet_baseline, model: {encodings: [heat_bias], node_source: curvature, edge_source: curvature}}
+jetnet_add_heat_reg:  {inherit: jetnet_baseline, model: {encodings: [heat_reg],  node_source: curvature, edge_source: curvature}}
+
+# drop-one ablations: train again without one encoding, five seeds
+jetnet_drop_inject:    {inherit: jetnet, model: {encodings: [edge_bias, value, heat_bias, heat_reg]}}
+jetnet_drop_edge_bias: {inherit: jetnet, model: {encodings: [inject, value, heat_bias, heat_reg]}}
+jetnet_drop_value:     {inherit: jetnet, model: {encodings: [inject, edge_bias, heat_bias, heat_reg]}}
+jetnet_drop_heat_bias: {inherit: jetnet, model: {encodings: [inject, edge_bias, value, heat_reg]}}
+jetnet_drop_heat_reg:  {inherit: jetnet, model: {encodings: [inject, edge_bias, value, heat_bias]}}
+
+# one seed where E5 can not change the diffusion time t (only E4 learns t)
+# shows what E4 and E5 do when E5 can not lower its loss by making t smaller
+jetnet_detach_t:
+  inherit: jetnet
+  model: {heat_reg_detach: true}
+  run: {seeds: [0]}
+
+# ParT without its own pair bias U (pair_embed_dims: null, as on QM9)
+jetnet_noU_baseline:
+  inherit: jetnet_baseline
+  model: {part_kwargs: {pair_embed_dims: null}}
+
+jetnet_noU:
+  inherit: jetnet_noU_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+
+# graph construction ranking: does the diagnostic's ranking of graphs match the
+# model's gain over degree_only? five seeds. radius 0.15 is jetnet / jetnet_degree_only
+#   files: the construction_ranking build_cache jobs in pipeline.yaml
+#   diagnostic: select_radius with dataset: jetnet and constructions set
+#   correlation: scripts/construction_ranking.py
+jetnet_full_r0p1:            {inherit: jetnet,             model: {radius: 0.1}}
+jetnet_degree_only_r0p1:     {inherit: jetnet_degree_only, model: {radius: 0.1}}
+jetnet_full_r0p25:           {inherit: jetnet,             model: {radius: 0.25}}
+jetnet_degree_only_r0p25:    {inherit: jetnet_degree_only, model: {radius: 0.25}}
+jetnet_full_knn8:            {inherit: jetnet,             model: {graph_type: knn, knn_k: 8}}
+jetnet_degree_only_knn8:     {inherit: jetnet_degree_only, model: {graph_type: knn, knn_k: 8}}
+jetnet_full_kt:              {inherit: jetnet,             model: {graph_type: kt, kt: {quantile: 0.5, p: -1, min_neighbors: 2, max_neighbors: 7}}}
+jetnet_degree_only_kt:       {inherit: jetnet_degree_only, model: {graph_type: kt, kt: {quantile: 0.5, p: -1, min_neighbors: 2, max_neighbors: 7}}}
+jetnet_full_complete:        {inherit: jetnet,             model: {graph_type: complete}}
+jetnet_degree_only_complete: {inherit: jetnet_degree_only, model: {graph_type: complete}}
+
+
+##################################################
+# QM9
+##################################################
+
+# settings shared by all QM9 experiments, not run by itself
+qm9_base:
+  data: {dataset: qm9, target: gap, train: qm9_train, val: qm9_val, test: qm9_test, block_size: 5000}
+  model:
+    num_features: 8
+    num_classes: 1
+    radius: 1.8
+    encodings: []
+    part_kwargs: {pair_embed_dims: null, embed_dims: [64, 128, 64], num_heads: 4, num_layers: 2, num_cls_layers: 1}   # two blocks and four heads, like the QM9 transformer in the diagnostic paper
+  run: {seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]} # earlier {seeds: [0, 1, 2]}
+  # zero_ablation.split is still "test". it names a key of the data block, here qm9_test
+
+# no encodings. it reads the radius 1.8 files but does not use the graph
+qm9_baseline: {inherit: qm9_base}
+
+# E1 only, at five radii (in Å)
+qm9_inject_r1p5: {inherit: qm9_base, model: {encodings: [inject], radius: 1.5}}
+qm9_inject_r1p8: {inherit: qm9_base, model: {encodings: [inject], radius: 1.8}}
+qm9_inject_r2p5: {inherit: qm9_base, model: {encodings: [inject], radius: 2.5}}
+qm9_inject_r3:   {inherit: qm9_base, model: {encodings: [inject], radius: 3.0}}
+qm9_inject_r4:   {inherit: qm9_base, model: {encodings: [inject], radius: 4.0}}
+
+# control: E1 with node degree instead of curvature, at every radius
+# this gives "curvature compared with degree" at each radius (qm9_baseline has no graph at all)
+qm9_degree_r1p5: {inherit: qm9_base, model: {encodings: [inject], radius: 1.5, node_source: degree, edge_source: degree}}
+qm9_degree_r1p8: {inherit: qm9_base, model: {encodings: [inject], radius: 1.8, node_source: degree, edge_source: degree}}
+qm9_degree_r2p5: {inherit: qm9_base, model: {encodings: [inject], radius: 2.5, node_source: degree, edge_source: degree}}
+qm9_degree_r3:   {inherit: qm9_base, model: {encodings: [inject], radius: 3.0, node_source: degree, edge_source: degree}}
+qm9_degree_r4:   {inherit: qm9_base, model: {encodings: [inject], radius: 4.0, node_source: degree, edge_source: degree}}
+
+# control: E1 with the clustering coefficient, at the same radii
+qm9_clustering_r1p5: {inherit: qm9_base, model: {encodings: [inject], radius: 1.5, node_source: clustering, edge_source: clustering}}
+qm9_clustering_r1p8: {inherit: qm9_base, model: {encodings: [inject], radius: 1.8, node_source: clustering, edge_source: clustering}}
+qm9_clustering_r2p5: {inherit: qm9_base, model: {encodings: [inject], radius: 2.5, node_source: clustering, edge_source: clustering}}
+qm9_clustering_r3:   {inherit: qm9_base, model: {encodings: [inject], radius: 3.0, node_source: clustering, edge_source: clustering}}
+qm9_clustering_r4:   {inherit: qm9_base, model: {encodings: [inject], radius: 4.0, node_source: clustering, edge_source: clustering}}
+
+
+# E2 only, with ORC, degree or clustering
+qm9_edge_curv_r1p5:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 1.5, node_source: orc, edge_source: orc}}
+qm9_edge_curv_r1p8:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 1.8, node_source: orc, edge_source: orc}}
+qm9_edge_curv_r2p5:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 2.5, node_source: orc, edge_source: orc}}
+qm9_edge_curv_r3:     {inherit: qm9_base, model: {encodings: [edge_bias], radius: 3.0, node_source: orc, edge_source: orc}}
+qm9_edge_curv_r4:     {inherit: qm9_base, model: {encodings: [edge_bias], radius: 4.0, node_source: orc, edge_source: orc}}
+qm9_edge_degree_r1p5: {inherit: qm9_base, model: {encodings: [edge_bias], radius: 1.5, node_source: degree, edge_source: degree}}
+qm9_edge_degree_r1p8: {inherit: qm9_base, model: {encodings: [edge_bias], radius: 1.8, node_source: degree, edge_source: degree}}
+qm9_edge_degree_r2p5: {inherit: qm9_base, model: {encodings: [edge_bias], radius: 2.5, node_source: degree, edge_source: degree}}
+qm9_edge_degree_r3:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 3.0, node_source: degree, edge_source: degree}}
+qm9_edge_degree_r4:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 4.0, node_source: degree, edge_source: degree}}
+
+qm9_edge_clustering_r1p5: {inherit: qm9_base, model: {encodings: [edge_bias], radius: 1.5, node_source: clustering, edge_source: clustering}}
+qm9_edge_clustering_r1p8: {inherit: qm9_base, model: {encodings: [edge_bias], radius: 1.8, node_source: clustering, edge_source: clustering}}
+qm9_edge_clustering_r2p5: {inherit: qm9_base, model: {encodings: [edge_bias], radius: 2.5, node_source: clustering, edge_source: clustering}}
+qm9_edge_clustering_r3:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 3.0, node_source: clustering, edge_source: clustering}}
+qm9_edge_clustering_r4:   {inherit: qm9_base, model: {encodings: [edge_bias], radius: 4.0, node_source: clustering, edge_source: clustering}}
+
+# all five encodings on the bond graph. later we check if its attention follows the chemical bonds
+qm9_full_r1p8:
+  inherit: qm9_base
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], radius: 1.8}
+
+# second target from the ICLR work: mu, the dipole moment (in Debye)
+qm9_mu_baseline:    {inherit: qm9_baseline,    data: {target: mu}}
+qm9_mu_inject_r1p8: {inherit: qm9_inject_r1p8, data: {target: mu}}
+qm9_mu_degree_r1p8: {inherit: qm9_degree_r1p8, data: {target: mu}}
+
+##################################################
+# JetSet
+##################################################
+
+jetset_baseline:
+  data: {dataset: jetset, train: jetset_train, val: jetset_val, test: jetset_test, block_size: 5000}
+  model: {num_features: 10, num_classes: 4, radius: 0.15, encodings: []}
+  training: {epochs: 30, select_metric: auroc_macro}   # best checkpoint is chosen by macro AUROC, the JetSet score
+
+jetset:
+  inherit: jetset_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+
+jetset_degree_only:
+  inherit: jetset_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+
+jetset_orc_only:
+  inherit: jetset_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: orc, edge_source: orc}
+
+jetset_frc_only:
+  inherit: jetset_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: frc, edge_source: frc}
+
+jetset_adjacency_only:
+  inherit: jetset_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+jetset_clustering_only:
+  inherit: jetset_baseline
+  model: {encodings: [inject, edge_bias], node_source: clustering, edge_source: clustering}
+
+jetset_curv_12:
+  inherit: jetset_baseline
+  model: {encodings: [inject, edge_bias], node_source: curvature, edge_source: curvature}
+
+
+# ======================================================================
+# synthetic clouds (geocouple/data/synthetic.py), added 2026-11-06
+#   2D clouds of 30-60 points (blobs joined by chains), radius graph at 1.0
+#   4 features (x, y, is_marked, noise) and 2 classes
+#   the label is about the marked point
+#     synth_curvature          chain or blob point at degree 2 (clustering also tells them apart)
+#     synth_beyond_clustering  chain or blob point at degree 2, clustering 0 and the same neighbor
+#                              degrees (only ORC's two-step neighborhood tells them apart)
+#     synth_degree             degree <= 4 or >= 6, with the same node ORC and clustering
+#     synth_null               sign of the marked point's noise feature
+#   expected: curvature is used in the first two, degree in the third, and no graph input in the fourth
+# ======================================================================
+
+# settings shared by all synthetic versions, not run by itself
+# data.dataset and the splits are set in each version
+synth_base:
+  data: {block_size: 5000}
+  model:
+    num_features: 4
+    num_classes: 2
+    radius: 1.0
+    encodings: []
+    part_kwargs: {pair_embed_dims: null, embed_dims: [64, 128, 64], num_heads: 4, num_layers: 2, num_cls_layers: 1}
+  training: {epochs: 30, batch_size: 256, lr: 5.0e-4, num_workers: 4}
+  run: {seeds: [0, 1, 2]}
+
+synth_curvature_baseline:
+  inherit: synth_base
+  data: {dataset: synth_curvature, train: synth_curvature_train, val: synth_curvature_val, test: synth_curvature_test}
+synth_curvature:
+  inherit: synth_curvature_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+synth_curvature_degree_only:
+  inherit: synth_curvature_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+synth_curvature_adjacency_only:
+  inherit: synth_curvature_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+synth_beyond_clustering_baseline:
+  inherit: synth_base
+  data: {dataset: synth_beyond_clustering, train: synth_beyond_clustering_train, val: synth_beyond_clustering_val, test: synth_beyond_clustering_test}
+synth_beyond_clustering:
+  inherit: synth_beyond_clustering_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+synth_beyond_clustering_degree_only:
+  inherit: synth_beyond_clustering_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+synth_beyond_clustering_adjacency_only:
+  inherit: synth_beyond_clustering_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+synth_degree_baseline:
+  inherit: synth_base
+  data: {dataset: synth_degree, train: synth_degree_train, val: synth_degree_val, test: synth_degree_test}
+synth_degree:
+  inherit: synth_degree_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+synth_degree_degree_only:
+  inherit: synth_degree_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+synth_degree_adjacency_only:
+  inherit: synth_degree_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+synth_null_baseline:
+  inherit: synth_base
+  data: {dataset: synth_null, train: synth_null_train, val: synth_null_val, test: synth_null_test}
+synth_null:
+  inherit: synth_null_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+synth_null_degree_only:
+  inherit: synth_null_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+synth_null_adjacency_only:
+  inherit: synth_null_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+# shape clouds (synthetic.py, version "shapes")
+# each cloud is a disk, a ring or a line, and the label is the shape (3 classes)
+# x and y are set to zero (synthetic.SHAPES_GIVE_COORDINATES = False), so the model only
+# sees the shape through the graph inputs and the baseline is at chance (1/3)
+# degree alone tells the shapes apart
+#   ring: every point has degree 2
+#   line: two end points have degree 1
+#   disk: mean degree near 5
+# expected: the model uses a graph input, but curvature does no better than degree
+synth_shapes_baseline:
+  inherit: synth_base
+  data: {dataset: synth_shapes, train: synth_shapes_train, val: synth_shapes_val, test: synth_shapes_test}
+  model: {num_classes: 3}
+synth_shapes:
+  inherit: synth_shapes_baseline
+  model: {encodings: [inject, edge_bias, value, heat_bias, heat_reg], node_source: curvature, edge_source: curvature}
+synth_shapes_curv_12:
+  inherit: synth_shapes_baseline
+  model: {encodings: [inject, edge_bias], node_source: curvature, edge_source: curvature}
+synth_shapes_degree_only:
+  inherit: synth_shapes_baseline
+  model: {encodings: [inject, edge_bias], node_source: degree, edge_source: degree}
+synth_shapes_adjacency_only:
+  inherit: synth_shapes_baseline
+  model: {encodings: [edge_bias], node_source: degree, edge_source: adjacency}
+
+
+##################################################
+# JetClass zero ablation on 200,000 test jets instead of all of them
+##################################################
+full_200k:
+  inherit: full
+  zero_ablation: {max_jets: 200000}

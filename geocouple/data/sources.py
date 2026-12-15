@@ -4,7 +4,7 @@ import os
 import h5py
 import uproot
 
-from . import jetclass, jetnet, jetset, qm9
+from . import jetclass, jetnet, jetset, qm9, synthetic
 
 
 def dataset_of(path):
@@ -39,6 +39,8 @@ def count_entries(path):
         return qm9.count_entries(path)
     if name == "jetset":
         return jetset.count_entries(path)
+    if name.startswith("synth_"):
+        return synthetic.count_entries(path)
     raise ValueError(name)
 
 
@@ -62,6 +64,8 @@ def read_source(path, entries, target=None):
         return qm9.read_entries(path, entries, target)
     if name == "jetset":
         return jetset.read_entries(path, entries)
+    if name.startswith("synth_"):
+        return synthetic.read_entries(path, entries)
     raise ValueError(name)
 
 

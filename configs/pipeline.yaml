@@ -1,0 +1,118 @@
+# Settings for the pipeline scripts. Edit here, then run:  python scripts/<name>.py
+# Data paths live in geocouple/paths.py
+
+# scripts/time_orc.py: time the ORC computation
+time_orc:
+  n: 40                    # jets timed
+  radii: [0.1, 0.2, 0.3]
+  methods: [OTD, Sinkhorn]
+  seed: 0
+
+# scripts/prepare_data.py <jetnet|qm9|jetset>: turns raw files into <root>/splits/<split>/*.h5
+prepare_data:
+  download: false   # download raw files that are missing (JetNet from Zenodo, QM9 from the torch_geometric mirrors)
+  overwrite: false  # false = keep split files that already exist
+  max_jets: null    # JetSet only: read just the first N jets of each raw file, for a quick test
+  synthetic_sizes: null         # synthetic only: {train: N, val: N, test: N} clouds per version. null = synthetic.SPLIT_SIZES (20000/2000/4000)
+  workers: 24                 # processes used to compute ORC for the synthetic clouds
+
+synthetic_check:  # scripts/synthetic_check.py: can simple numbers about the marked point predict the label
+  n: 1000     # new clouds per version with their own seed, not from a training split. output: results/synthetic_check.json
+  seed: 999    # seed + 1 draws the example figure figures_drafts/synthetic_examples.png
+  workers: 9
+
+# scripts/select_radius.py: the graph-construction diagnostic
+select_radius:
+  dataset: synth_shapes #synth_curvature #jetnet            # jetclass, jetnet, or jetset. jetnet while constructions is set (construction_ranking)
+  per_file: 2000             # jets read from each per-class file
+  radii: [0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 0.8, 1.0, 1.5, 1.6, 1.8, 2.0]
+  curvature: orc             # orc or frc
+  n_boot: 200
+  workers: 32
+  min_jets_per_cell: 50
+  spread: false              # true only for the class-ordered example file
+  n_perm: 200                # permutation draws per construction (constructions mode only)
+
+  # null = try every radius in `radii` above
+  # a list = score these graph constructions instead
+  # each one is compared with the complete graph and with a shuffle test
+  # (labels shuffled among jets with the same number of particles)
+  # output: results/constructions_<curvature>_<dataset>.csv
+  # for construction_ranking, set dataset: jetnet
+  #constructions:
+  #  - {graph: radius, radius: 0.1}
+  #  - {graph: radius, radius: 0.15}
+  #  - {graph: radius, radius: 0.25}
+  #  - {graph: knn, k: 8}
+  #  - {graph: kt, quantile: 0.5, p: -1, min_neighbors: 2, max_neighbors: 7}
+  #  - {graph: complete}
+
+# scripts/build_cache.py: computes the graphs and curvature for every split ahead of time
+build_cache:
+  workers: 32
+  orc_method: OTD    # OTD or Sinkhorn
+  alpha: 0.5
+  with_orc: true     # true = graph + FRC + ORC, false = graph + FRC only
+  overwrite: false   # false = keep files that already exist
+
+  # each job builds every listed split at every listed radius or k
+  # a split with no folder is left out
+  # radii: null uses model.radius from configs/base.yaml, so the cache and the model use the same radius
+  jobs:
+    - splits: [ synth_curvature_train, synth_curvature_val, synth_curvature_test,
+                synth_beyond_clustering_train, synth_beyond_clustering_val, synth_beyond_clustering_test,
+                synth_degree_train, synth_degree_val, synth_degree_test,
+                synth_null_train, synth_null_val, synth_null_test,
+                synth_shapes_train, synth_shapes_val, synth_shapes_test ]
+      radii: [ 1.0 ]     # synthetic clouds use synthetic.RADIUS, the radius their labels are defined on
+    # JetClass (example_* are the small folders on the box)
+    - splits: [example_train, example_val, example_test, train, val, test]
+      radii: null
+
+    # JetClass kNN graphs, which the diagnostic scored low
+    # used by full_knn8, degree_only_knn8, full_knn7 and degree_only_knn7
+    # output: cache/<split>/knn<k>/
+    - splits: [example_train, example_val, example_test, train, val, test]
+      graph: knn
+      ks: [8, 7]
+
+    # JetNet at the radius select_radius.py chooses (the same as jetnet_baseline in experiments.yaml)
+    - splits: [jetnet_train, jetnet_val, jetnet_test]
+      radii: [0.15]
+
+    # JetNet graphs for construction_ranking
+    # the jetnet_full_* and jetnet_degree_only_* experiments train on these, each in its own cache folder
+    - splits: [jetnet_train, jetnet_val, jetnet_test]
+      radii: [0.1, 0.25]   # next to the chosen 0.15 (jetnet_full_r0p1, jetnet_full_r0p25)
+    - splits: [jetnet_train, jetnet_val, jetnet_test]
+      graph: knn
+      ks: [8]
+    - splits: [jetnet_train, jetnet_val, jetnet_test]
+      graph: complete
+    - splits: [jetnet_train, jetnet_val, jetnet_test]
+      graph: kt            # anti-kT distance, cut at the median, 2 to 7 neighbors
+      kt: [{quantile: 0.5, p: -1, min_neighbors: 2, max_neighbors: 7}]
+
+    # QM9 radius sweep. 1.8 Å is the bond graph (used by the qm9_inject_r* experiments)
+    - splits: [qm9_train, qm9_val, qm9_test]
+      radii: [1.5, 1.8, 2.5, 3.0, 4.0]
+
+    # JetSet at the radius the diagnostic chooses (the ICLR work used 0.2-0.5)
+    - splits: [jetset_train, jetset_val, jetset_test]
+      radii: [0.15]
+
+
+# compare the diagnostic's ranking of graph constructions with the model's gain over degree_only
+construction_ranking:
+  dataset: jetnet
+  curvature: orc
+  table: null   # null = results/constructions_<curvature>_<dataset>.csv, made by select_radius with constructions set
+
+  # for each construction: its name in that table and the two experiments trained on it
+  pairs:
+    - {construction: radius_0.1,       full: jetnet_full_r0p1,     degree_only: jetnet_degree_only_r0p1}
+    - {construction: radius_0.15,      full: jetnet,               degree_only: jetnet_degree_only}
+    - {construction: radius_0.25,      full: jetnet_full_r0p25,    degree_only: jetnet_degree_only_r0p25}
+    - {construction: knn8,             full: jetnet_full_knn8,     degree_only: jetnet_degree_only_knn8}
+    - {construction: kt_q0.5_p-1_k2-7, full: jetnet_full_kt,       degree_only: jetnet_degree_only_kt}
+    - {construction: complete,         full: jetnet_full_complete, degree_only: jetnet_degree_only_complete}

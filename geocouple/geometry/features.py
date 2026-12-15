@@ -8,7 +8,7 @@ from .graph import complete_graph, knn_graph, num_real, pair_mask, radius_graph
 from .heat import laplacian_eigh
 
 # node features each source gives
-NODE_DIMS = {"curvature": 3, "frc": 2, "orc": 1, "degree": 1}
+NODE_DIMS = {"curvature": 3, "frc": 2, "orc": 1, "degree": 1, "clustering": 1}
 
 # edge features names for each source in the same order that `compute_geometry` stacks them
 #models/pathways.py makes one learned weight per name and per head
@@ -16,6 +16,7 @@ EDGE_NAMES = {"curvature": ["orc", "frc", "edge"],
               "frc": ["frc", "edge"],
               "orc": ["orc", "edge"],
               "degree": ["deg_i", "deg_j", "edge"],
+              "clustering": ["clust", "edge"],
               "adjacency": ["edge"]
               }
 
@@ -84,6 +85,28 @@ def center_over_edges(values, edges):
     count = edges.sum(dim=(1, 2)).clamp(min=1.0)   # (B,)
     mean = (values * edges).sum(dim=(1, 2)) / count   # (B,)
     return (values - mean.view(-1, 1, 1)) * edges
+
+@torch.no_grad()
+def clustering_coefficients(adjacency):
+    """
+    Clustering coefficient of every node and of every edge in a batch of graphs
+
+    Node: C_i = 2 T_i / (d_i (d_i - 1)), 0 below degree 2 (as in networkx.clustering)
+    Edge: C_ij = t_ij / (min(d_i, d_j) - 1), 0 when the smaller degree is below 2
+
+    :param adjacency: (B, P, P) bool, symmetric with False on the diagonal
+    :return: tuple (node (B, P), edge (B, P, P)), both float32 in [0, 1]
+    """
+    edges = adjacency.to(torch.float32)
+    degree = edges.sum(-1)
+    edge_triangles = torch.bmm(edges, edges) * edges
+    two_triangles = edge_triangles.sum(-1)
+    neighbor_pairs = degree * (degree - 1.0)
+    node = torch.where(neighbor_pairs > 0, two_triangles / neighbor_pairs.clamp(min=1.0), torch.zeros_like(neighbor_pairs))
+    smaller_degree = torch.minimum(degree.unsqueeze(2), degree.unsqueeze(1))
+    possible = smaller_degree - 1.0
+    edge = torch.where(possible > 0, edge_triangles / possible.clamp(min=1.0), torch.zeros_like(edge_triangles)) * edges
+    return node, edge
 
 @torch.no_grad()
 def compute_geometry(points, mask, node_source, edge_source, graph_type="radius",
@@ -155,6 +178,8 @@ def compute_geometry(points, mask, node_source, edge_source, graph_type="radius"
         node = node_curvature_stats(orc_edge, adjacency)[0].unsqueeze(-1)
     elif node_source == "degree":
         node = degree_norm.unsqueeze(-1)
+    elif node_source == "clustering":
+        node = clustering_coefficients(adjacency)[0].unsqueeze(-1)
     else:
         raise ValueError(node_source)
 
@@ -186,6 +211,10 @@ def compute_geometry(points, mask, node_source, edge_source, graph_type="radius"
         degree_i_centered = center_over_edges(degree_i * edges, edges)
         degree_j_centered = center_over_edges(degree_j * edges, edges)
         edge = torch.stack([degree_i_centered, degree_j_centered, edges], dim=1)
+    elif edge_source == "clustering":
+        clustering_edge = clustering_coefficients(adjacency)[1]
+        clustering_centered = center_over_edges(clustering_edge, edges)
+        edge = torch.stack([clustering_centered, edges], dim=1)
     elif edge_source == "adjacency":
         edge = edges.unsqueeze(1)
     else:

@@ -1,0 +1,270 @@
+# shared settings. every experiment in experiments.yaml starts from these and can change them
+
+data:
+  # dataset: jetclass | jetnet | qm9 | jetset
+  # (geocouple/data/datasets.py sets the classes, features and task of each one)
+  dataset: jetclass
+
+  # names of the data splits. each split reads its curvature files from paths.cache_dir(<split>, model.radius)
+  # scripts/build_cache.py writes these files, one per source file. the particle features
+  # are read from the source files that each cache file names
+  train: train
+  val: val
+  test: test
+
+  target: null                  # QM9 only: what to predict (gap, mu, ...). null = the default (gap)
+  max_jets_per_file: null       # most jets to read from each file. null = all
+  max_val_jets_per_file: null
+  max_test_jets_per_file: null
+  block_size: 2000              # number of jets read from one file at a time
+
+model:
+  num_features: 17              # input features per particle
+  num_classes: 10               # number of classes to predict
+  pathways: []                  # which encodings to use, any of [inject, edge_bias, value, heat_bias, heat_reg]
+  node_source: curvature        # what the node encodings read: curvature | frc | degree
+  edge_source: curvature        # what the edge encodings read: curvature | frc | degree
+  graph_type: radius            # radius | knn | complete | kt. for knn, complete and kt the graph is read
+                                # from curvature files built with that graph
+  knn_k: null                   # k of the kNN graph, used when graph_type is knn
+  kt: null                      # {quantile, p, min_neighbors, max_neighbors}, used when graph_type is kt
+  radius: 0.2                   # use the value that scripts/select_radius.py picks
+  heat_t_init: 0.05             # starting value of the heat kernel time t
+  learn_heat_t: true            # if true, t is learned during training
+  heat_reg_beta: 1.0e-4         # weight of the heat_reg loss
+  allow_missing_orc: false
+  part_kwargs: {}               # settings passed to ParT that replace its defaults
+
+run:
+  seeds: [0, 1, 2]              # each experiment is trained once per seed
+  device: null                  # null = cuda if available
+  # results are saved in runs/<experiment name> by default
+
+zero_ablation:
+  split: test
+  # each seed runs about 65 zero ablation passes, and each pass uses this many test jets
+  # null = all 20M jets (about a day per seed). 2,000,000 takes a few hours
+  max_jets: 2000000
+  scales: [0.5, 0.75, 0.9, 1.1, 1.25, 1.5, 2.0]   # rescaling check: each whole coupling is also multiplied by these numbers
+
+# scripts/probe.py: probes on the hidden states of each layer, and bond probes on the attention for QM9
+probe:
+  split: test
+  max_items: 2000                 # number of jets or molecules run through the model
+  hidden_dtype: float32           # hidden states are saved with the same precision the model used
+                                  # (about 1.2 GB per model on JetClass). attention weights are saved as float16
+  record_attention: true          # needed for the bond probes and the attention fractions
+                                  # set false for 128-particle JetClass jets to save memory
+  record_content_attention: true  # also save the query-key-only weights (attention fractions without the added biases)
+  attention_dtype: float16        # set float32 once, on one seed, to check that float16 is precise enough
+  random_init_control: true       # also probe an untrained model with the same settings
+  control_bins: 8                 # bins per input feature for the control task (Hewitt and Liang)
+  control_columns: 3              # number of features (the ones with the most variance) that define a particle type: 8^3 = 512 types
+  erasure: true                   # remove the probe direction from each layer and compare with random directions
+  erasure_targets: [orc_mean, degree_norm, orc_mean_beyond_triangles]
+  n_random_directions: 50         # random directions per layer
+  erasure_mlp_refit: true         # extra, only reported: train a small MLP probe after LEACE
+  erasure_random_form: isotropic  # how random directions are drawn, chosen in advance: r ~ N(0, I)
+                                  # use 'reader' (r = Sigma u) only if the random changes are not about as large as the real one
+
+# scripts/attribute.py (JetSet): how much each track adds to the output, compared with where the track came from in the simulation
+attribution:
+  split: test
+  max_jets: 2000
+  random_init_control: true     # also run an untrained model. its attributions should match the track fractions
+  n_permutations: 200           # random shuffles of the track origins within each jet. the real result must be above these
+
+training:
+  epochs: 20
+  batch_size: 512
+  lr: 1.0e-3                    # learning rate
+  weight_decay: 0.01
+  warmup_frac: 0.05             # fraction of training spent slowly raising the learning rate at the start
+  grad_clip: 1.0                # largest allowed gradient norm
+  label_smoothing: 0.0
+  amp: true                     # mixed precision, faster on GPU
+  num_workers: 6                # processes that load data
+  patience: 1000                # stop early after this many epochs without improvement
+  log_couplings_every: 100      # save the coupling values every this many steps
+  resume: true                  # continue an interrupted run from its last checkpoint
+  max_val_batches: null         # most validation batches per epoch. null = all
+
+# scripts/results.py: the paper's tables, built from the run folders
+results:
+  metric: accuracy  # default score: accuracy | auroc_macro | mae | rej_at_50 (averaged over the classes that have it)
+  alpha: 0.05       # error rate for the whole family, used by the Holm correction
+  n_boot: 10000     # bootstrap draws over seeds, saved in the CSV as boot_low and boot_high
+                    # the interval shown in the table is the 95% paired t-interval
+
+  # each family is one Holm correction. every model in it is compared with its baseline
+  # equivalence_margin (in score units): a non-significant gain whose interval is inside +-margin is
+  # called "equivalent" instead of "not detected". this uses two one-sided tests at results.alpha,
+  # which is the same as the 90% paired t-interval lying inside the margin
+  families:
+    # JetClass main table
+    main:
+      baseline: baseline
+      models: [full, degree_only, adjacency_only, full_edge_mlp, curv_12, frc_only]
+
+    # only reported, not part of a registered family
+    orc_only_desc:
+      baseline: baseline
+      models: [orc_only]
+
+    # a kNN graph that the graph diagnostic rejected: full vs degree_only on the same graph
+    knn:
+      baseline: degree_only_knn8
+      models: [full_knn8]
+
+    knn7:
+      baseline: degree_only_knn7
+      models: [full_knn7]
+
+    # clustering coefficient vs degree, with the same two encodings
+    clustering:
+      baseline: degree_only
+      models: [clustering_only]
+
+    # trained on 10% of the training data
+    budget_10pct:
+      baseline: baseline_10pct
+      models: [full_10pct, degree_only_10pct]
+
+    # trained on 1% of the training data
+    budget_1pct:
+      baseline: baseline_1pct
+      models: [full_1pct, degree_only_1pct]
+
+    # JetClass: curv_12 vs degree_only. same two encodings, curvature vs degree
+    like_for_like:
+      baseline: degree_only
+      models: [curv_12]
+      equivalence_margin: 0.006 # 2 x baseline seed SD = 0.005561, rounded to 0.006
+
+    jetnet:
+      baseline: jetnet_baseline
+      models: [jetnet, jetnet_degree_only, jetnet_adjacency_only, jetnet_frc_only, jetnet_curv_12]
+
+    # JetNet: the same comparison and margin rule as like_for_like
+    jetnet_like_for_like:
+      baseline: jetnet_degree_only
+      models: [jetnet_curv_12]
+      equivalence_margin: 0.001 # 2 x baseline seed SD = 0.001142, rounded to 0.001
+
+    # add one encoding at a time to the JetNet baseline
+    jetnet_add:
+      baseline: jetnet_baseline
+      models: [jetnet_add_inject, jetnet_add_edge_bias, jetnet_add_value, jetnet_add_heat_bias, jetnet_add_heat_reg]
+
+    # remove one encoding at a time from the full JetNet model. a negative gain means the model needs that encoding
+    jetnet_drop:
+      baseline: jetnet
+      models: [jetnet_drop_inject, jetnet_drop_edge_bias, jetnet_drop_value, jetnet_drop_heat_bias, jetnet_drop_heat_reg]
+
+    # ParT without its pair bias U
+    jetnet_noU:
+      baseline: jetnet_noU_baseline
+      models: [jetnet_noU]
+
+    jetnet_orc_only_desc: # only reported
+      baseline: jetnet_baseline
+      models: [ jetnet_orc_only ]
+
+    # other graphs on JetNet, full vs degree_only on the same graph
+    # added after the main JetNet results. only reported, not part of the families fixed in advance
+    jetnet_knn8:     {baseline: jetnet_degree_only_knn8,     models: [jetnet_full_knn8]}
+    jetnet_complete: {baseline: jetnet_degree_only_complete, models: [jetnet_full_complete]}
+    jetnet_kt:       {baseline: jetnet_degree_only_kt,       models: [jetnet_full_kt]}
+
+    # QM9 scored by MAE, so a gain is a smaller error
+    qm9:
+      baseline: qm9_baseline
+      models: [qm9_inject_r1p8, qm9_degree_r1p8, qm9_full_r1p8]
+      metric: mae
+      lower_is_better: true
+
+    # QM9, curvature compared with degree, one family per radius
+    qm9_beyond_degree_r1p5: {baseline: qm9_degree_r1p5, models: [qm9_inject_r1p5], metric: mae, lower_is_better: true}
+    qm9_beyond_degree_r1p8: {baseline: qm9_degree_r1p8, models: [qm9_inject_r1p8], metric: mae, lower_is_better: true}
+    qm9_beyond_degree_r2p5: {baseline: qm9_degree_r2p5, models: [qm9_inject_r2p5], metric: mae, lower_is_better: true}
+    qm9_beyond_degree_r3:   {baseline: qm9_degree_r3,   models: [qm9_inject_r3],   metric: mae, lower_is_better: true}
+    qm9_beyond_degree_r4:   {baseline: qm9_degree_r4,   models: [qm9_inject_r4],   metric: mae, lower_is_better: true}
+
+    # QM9 dipole moment (mu): E 1on curvature and E1 on degree at 1.8 A, compared with the mu baseline
+    qm9_mu:
+      baseline: qm9_mu_baseline
+      models: [qm9_mu_inject_r1p8, qm9_mu_degree_r1p8]
+      metric: mae
+      lower_is_better: true
+
+    # JetSet: four flavors with very different class sizes and no reweighting. the score fixed in advance is macro AUROC
+    jetset:
+      baseline: jetset_baseline
+      models: [jetset, jetset_degree_only, jetset_adjacency_only, jetset_curv_12]
+      metric: auroc_macro
+
+    # JetSet: the same comparison and margin rule as like_for_like
+    jetset_like_for_like:
+      baseline: jetset_degree_only
+      models: [jetset_curv_12]
+      metric: auroc_macro
+      equivalence_margin: 0.0005 # 2 x baseline seed SD = 0.000546, rounded to 0.0005
+
+    # JetSet at radius 0.2
+    jetset_r0p2:
+      baseline: jetset_baseline
+      models: [jetset_r0p2, jetset_degree_only_r0p2 ]
+      metric: auroc_macro
+
+    jetset_orc_only_desc: # only reported
+      baseline: jetset_baseline
+      models: [jetset_orc_only ]
+      metric: auroc_macro
+
+    # synthetic data, one family per type
+    synth_curvature:
+      baseline: synth_curvature_baseline
+      models: [synth_curvature, synth_curvature_degree_only, synth_curvature_adjacency_only ]
+    synth_beyond_clustering:
+      baseline: synth_beyond_clustering_baseline
+      models: [synth_beyond_clustering, synth_beyond_clustering_degree_only, synth_beyond_clustering_adjacency_only ]
+    synth_degree:
+      baseline: synth_degree_baseline
+      models: [synth_degree, synth_degree_degree_only, synth_degree_adjacency_only ]
+    synth_null:
+      baseline: synth_null_baseline
+      models: [synth_null, synth_null_degree_only, synth_null_adjacency_only ]
+
+
+  # faithfulness check (rank test). if turning off a whole group costs more than 2 x SE, the per-head rho
+  # is below 0.5, and the heads are at least this similar, then all heads give one common signal
+  # the per-head tests then tell us nothing, and this is not counted as a failed test
+  rank_collapse_similarity: 0.9
+
+  # QM9 peak rule (results.py --excess). the cost difference is the E1 zero ablation cost of the
+  # curvature model minus that of the degree model. it must be largest at the peak radius in every seed
+  qm9_excess:
+    peak: "1.8"
+    radii:                      # radius: [curvature E1 model, degree E1 model]
+      "1.5": [qm9_inject_r1p5, qm9_degree_r1p5]
+      "1.8": [qm9_inject_r1p8, qm9_degree_r1p8]
+      "2.5": [qm9_inject_r2p5, qm9_degree_r2p5]
+      "3.0": [qm9_inject_r3, qm9_degree_r3]
+      "4.0": [qm9_inject_r4, qm9_degree_r4]
+
+  # sign consistency of the per-head couplings (edge_bias, heat_bias)
+  sign_cutoff: 0.05             # |mean| below this = unused, not counted as a disagreement
+  sign_require_all: true        # true = every seed must have the same sign. false = more than half is enough
+  sign_match_heads: true        # first pair up the heads of different seeds (Hungarian matching on the coupling vectors)
+  sign_null_draws: 1000         # pairing heads makes seeds look more alike, so the number of stable entries must be above the 97.5% point of this many random pairings
+  per_head_couplings: [edge_bias:orc, edge_bias:frc, edge_bias:deg_i, edge_bias:deg_j, edge_bias:clust, edge_bias:edge, heat_bias]   # the couplings the pairing uses
+  sign_experiments: all         # all = every experiment with a zero ablation summary
+  #sign_experiments: [full, jetnet, jetset, qm9_full_r1p8, synth_curvature, synth_beyond_clustering, synth_degree, synth_null]  # full models only: the other models do not have the four per-head couplings
+
+  # appendix compute table: GPU and seconds per epoch
+  compute_experiments: [baseline, full, degree_only, jetnet_baseline, jetnet, jetset_baseline, jetset, qm9_baseline, qm9_full_r1p8]
+
+  # results.py --coutcomes: which permutation decides pass or fail for a model. every other model uses permute:both
+  permutation_decides:
+    frc_only: "permute:frc"
+    jetnet_frc_only: "permute:frc"
